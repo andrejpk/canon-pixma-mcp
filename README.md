@@ -23,6 +23,7 @@ of a higher level are not even *registered* at a lower level, so the model can't
 | 🔴 **danger** | `--access danger` | Ink-hungry and experimental: head cleaning, **deep cleaning**, auto head alignment, platen cleaning, raw BJL commands. Each call also requires `confirm: true`. |
 
 Every action tool supports `dryRun: true` to show what it would send without doing anything.
+Reads of the printer's web interface are retried; writes (settings, cancel, maintenance jobs) are sent once, and a reply that stalls after the printer answered is reported as an unknown outcome rather than sent again.
 Job-starting tools refuse to run unless the printer reports idle with no errors.
 
 ## Tools
@@ -30,7 +31,7 @@ Job-starting tools refuse to run unless the printer reports idle with no errors.
 **read-only**
 - `printer_discover`: find Canon printers on all local subnets (BJNP).
 - `printer_status`: state, operator-call / service-call errors with Canon's text, per-tank ink.
-- `printer_ink_levels`: % remaining, cartridge part numbers, the printer's low/out flags.
+- `printer_ink_levels`: % remaining, cartridge part numbers, and the printer's own low/out flag on each tank (`printerWarning`). The web page's flags are matched to tanks by their colour code, never by position; a flag that can't be tied to exactly one tank keeps `slot: null`.
 - `printer_counters`: lifetime page counts.
 - `printer_info`: model, firmware, network, settings.
 - `printer_raw_status`: undecoded Canon status fields.

@@ -5,7 +5,8 @@ import { z } from "zod";
 import * as bjnp from "./bjnp.js";
 import { ruiGet, ruiPost, children, tag, result } from "./rui.js";
 import { identifyPrinter } from "./ipp.js";
-import { decodeStatus, parseFields, RUI_LEVELS, RUI_WARN } from "./decode.js";
+import { decodeStatus, parseFields } from "./decode.js";
+import { readInkWarnings } from "./ink.js";
 import { ERROR_MESSAGES } from "./errors.js";
 
 // ---------------------------------------------------------------------------
@@ -68,7 +69,8 @@ async function kickJob(host: string, cgi: string) {
   await new Promise((r) => setTimeout(r, 2500));
   const after = await status(host).catch(() => null);
   return {
-    accepted: res !== "RW_NG",
+    // The printer's own web page treats only RW_OK as accepted (JS/impl.js `result_tag`).
+    accepted: res === "RW_OK",
     printerResult: res ?? null,
     lowInkBefore: before.ink.filter((t) => t.low).map((t) => t.color),
     stateAfter: after?.state,
@@ -112,23 +114,22 @@ server.registerTool(
   "printer_ink_levels",
   {
     title: "Ink levels",
-    description: "Per-tank ink remaining (%) with cartridge part numbers, plus the printer's own low/out warning flags.",
+    description:
+      "Per-tank ink remaining (%) with cartridge part numbers, plus the printer's own low/out flag for each tank " +
+      "(ink[].printerWarning, and webUiWarnings matched to tanks by colour; slot null when a flag cannot be tied to one tank).",
     inputSchema: hostArg,
     annotations: { readOnlyHint: true },
   },
   async ({ host }) => {
     const h = await resolveHost(host);
     const s = await status(h);
-    let ruiWarnings: Array<{ slotIndex: number; level: number | null; warning: string }> = [];
-    try {
-      const xml = await ruiGet(h, "prninfo_data.cgi");
-      ruiWarnings = [...xml.matchAll(/<INKREST(\d)>(\d+),(\d+),(\d+)<\/INKREST\d>/g)].map((m) => ({
-        slotIndex: Number(m[1]),
-        level: RUI_LEVELS[Number(m[3])] ?? null,
-        warning: RUI_WARN[Number(m[4])] ?? "unknown",
-      }));
-    } catch { /* RUI optional */ }
-    return json({ host: h, ink: s.ink, webUiWarnings: ruiWarnings, note: s.notes });
+    // Bounded (2 tries of 8 s, body included) so the whole call stays well under a minute.
+    const { webUiWarnings, webUiError } = await readInkWarnings(h, s.ink);
+    const ink = s.ink.map((t) => ({
+      ...t,
+      printerWarning: webUiError ? null : (webUiWarnings.find((w) => w.slot === t.slot)?.warning ?? null),
+    }));
+    return json({ host: h, ink, webUiWarnings, webUiError, note: s.notes });
   },
 );
 

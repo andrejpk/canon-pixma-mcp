@@ -119,3 +119,71 @@ export function decodeStatus(raw: string) {
 // Remote UI INKREST triples: [colorIndex, levelStep 0..11 (100%..0%, 11=unknown), warn 0..3]
 export const RUI_LEVELS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0, null];
 export const RUI_WARN = ["ok", "low", "out", "unknown"];
+
+// The Remote UI's ink label for each colorIndex (fw 2.001 JS/impl.js `inkSYM`, labels from
+// LANG/messID.js). Indexes 1, 8 and 9 have no English label on the PRO-100; they are named from the
+// page's own colour classes (InkPbk, InkCMYK).
+export const RUI_INK_SYMBOLS = [
+  "BK", "PGBK", "C", "M", "Y", "GY", "Color", "Black", "CMYK", "PGBK",
+  "PM", "PC", "R", "Y", "PBK", "CO", "MBK", "LGY",
+];
+
+// Status (BSCCe) slot names a Remote UI label can stand for, exact name first. The PRO-100's web page
+// calls its CLI-42BK tank "BK" where the status string says "PBK", and "PC"/"PM" where it says "LC"/"LM".
+// The PBK tank takes a flag only from colour code 0 ("BK"): no other code (PGBK, the page's own "PBK"
+// label, ...) is ever matched to it, so another black's flag can never be reported as PBK's.
+const RUI_TO_SLOTS: Record<string, string[]> = {
+  BK: ["BK", "PBK"],
+  PC: ["PC", "LC"],
+  PM: ["PM", "LM"],
+};
+const PBK_COLOR_INDEX = 0;
+
+export interface InkWarning {
+  /** INKREST<n>: the position on the web page. */
+  slotIndex: number;
+  /** The web page's colour code for the tank. */
+  colorIndex: number;
+  /** The web page's label for it (BK, C, PM, ...), or null for an unknown code. */
+  symbol: string | null;
+  /** The printer's level step as %, or null when it cannot tell. */
+  level: number | null;
+  warning: string;
+  /** The status slot (`ink[].slot`) this warning is for, or null when it does not match exactly one tank. */
+  slot: string | null;
+}
+
+/** The Remote UI's per-tank warnings, each matched to its tank by colour (never by position). A warning
+ * is matched only when its label names exactly one tank not already matched, and that tank's level
+ * agrees with the warning's when both are known; otherwise `slot` is null. */
+export function decodeRuiInk(xml: string, ink: InkTank[]): InkWarning[] {
+  const raw = [...xml.matchAll(/<INKREST(\d+)>(\d+),(\d+),(\d+)<\/INKREST\d+>/g)].map((m) => ({
+    slotIndex: Number(m[1]),
+    colorIndex: Number(m[2]),
+    level: RUI_LEVELS[Number(m[3])] ?? null,
+    warning: RUI_WARN[Number(m[4])] ?? "unknown",
+  }));
+  const candidates = (symbol: string | null, colorIndex: number) => {
+    if (symbol === null) return [];
+    const names = (RUI_TO_SLOTS[symbol] ?? [symbol]).filter(
+      (name) => name !== "PBK" || colorIndex === PBK_COLOR_INDEX,
+    );
+    for (const name of names) {
+      const found = ink.filter((t) => t.slot === name);
+      if (found.length) return found;
+    }
+    return [];
+  };
+  const symbols = raw.map((w) => RUI_INK_SYMBOLS[w.colorIndex] ?? null);
+  // A tank two warnings could both claim is matched by neither.
+  const claims = new Map<string, number>();
+  symbols.forEach((symbol, i) => {
+    for (const t of candidates(symbol, raw[i].colorIndex)) claims.set(t.slot, (claims.get(t.slot) ?? 0) + 1);
+  });
+  return raw.map((w, i) => {
+    const found = candidates(symbols[i], w.colorIndex);
+    const tank = found.length === 1 && claims.get(found[0].slot) === 1 ? found[0] : undefined;
+    const agrees = !tank || tank.percentRemaining === null || w.level === null || tank.percentRemaining === w.level;
+    return { ...w, symbol: symbols[i], slot: tank && agrees ? tank.slot : null };
+  });
+}
