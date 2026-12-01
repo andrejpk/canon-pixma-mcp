@@ -30,7 +30,7 @@ Job-starting tools refuse to run unless the printer reports idle with no errors.
 **read-only**
 - `printer_discover`: find Canon printers on all local subnets (BJNP).
 - `printer_status`: state, operator-call / service-call errors with Canon's text, per-tank ink.
-- `printer_ink_levels`: % remaining, cartridge part numbers, the printer's low/out flags.
+- `printer_ink_levels`: % remaining, cartridge part numbers, and the printer's own low/out flag on each tank (`printerWarning`). The web page's flags are matched to tanks by their colour code, never by position; a flag that can't be tied to exactly one tank keeps `slot: null`.
 - `printer_counters`: lifetime page counts.
 - `printer_info`: model, firmware, network, settings.
 - `printer_raw_status`: undecoded Canon status fields.

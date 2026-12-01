@@ -1,7 +1,9 @@
 // Offline unit tests (no printer needed): node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeStatus } from "../dist/decode.js";
+import http from "node:http";
+import { decodeRuiInk, decodeStatus } from "../dist/decode.js";
+import { ruiGet } from "../dist/rui.js";
 
 // Captured from a real PRO-100 (fw 2.001)
 const SAMPLE =
@@ -27,4 +29,51 @@ test("explains operator and service calls", () => {
   assert.equal(s.operatorCall.code, "1688");
   assert.match(s.operatorCall.message, /ink has run out/i);
   assert.match(s.serviceCall.message, /absorber/i);
+});
+
+// The same printer's Remote UI ink reply (prninfo_data.cgi), captured live: [colorIndex, levelStep, warn].
+const RUI_INK =
+  "<PAGE_PRNINFO><INKREST0>3,2,0</INKREST0><INKREST1>11,0,0</INKREST1><INKREST2>4,0,0</INKREST2>" +
+  "<INKREST3>0,2,0</INKREST3><INKREST4>5,8,0</INKREST4><INKREST5>10,2,0</INKREST5>" +
+  "<INKREST6>17,8,0</INKREST6><INKREST7>2,8,0</INKREST7></PAGE_PRNINFO>";
+const LIVE = SAMPLE.replace("PBK=100", "PBK=080");
+
+test("matches each web UI ink flag to its tank by colour, not by position", () => {
+  const ink = decodeStatus(LIVE).ink;
+  const warnings = decodeRuiInk(RUI_INK, ink);
+  assert.deepEqual(
+    warnings.map((w) => [w.symbol, w.slot, w.level]),
+    [["M", "M", 80], ["PC", "LC", 100], ["Y", "Y", 100], ["BK", "PBK", 80], ["GY", "GY", 20], ["PM", "LM", 80], ["LGY", "LGY", 20], ["C", "C", 20]],
+  );
+  // Reordered on the page, the flags still land on the right tanks: Gray, Light Gray and Cyan share 20%.
+  const shuffled = "<INKREST0>2,9,2</INKREST0><INKREST1>17,8,0</INKREST1><INKREST2>5,9,1</INKREST2><INKREST3>0,10,2</INKREST3>";
+  const low = decodeStatus(LIVE.replace("GY=020", "GY=010").replace("C=020", "C=010").replace("PBK=080", "PBK=000")).ink;
+  assert.deepEqual(
+    decodeRuiInk(shuffled, low).map((w) => [w.slot, w.warning]),
+    [["C", "out"], ["LGY", "ok"], ["GY", "low"], ["PBK", "out"]],
+  );
+});
+
+test("leaves a flag unmatched when it cannot be tied to exactly one tank", () => {
+  const ink = decodeStatus(LIVE).ink;
+  // An unknown colour code, a level that disagrees with the status, and two flags for one tank.
+  const xml = "<INKREST0>99,2,1</INKREST0><INKREST1>4,5,1</INKREST1><INKREST2>2,8,0</INKREST2><INKREST3>2,8,2</INKREST3>";
+  assert.deepEqual(
+    decodeRuiInk(xml, ink).map((w) => [w.symbol, w.slot]),
+    [[null, null], ["Y", null], ["C", null], ["C", null]],
+  );
+});
+
+test("a Remote UI read that stalls after the headers times out, body included", async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/xml" });
+    res.write("<?xml");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  const started = Date.now();
+  await assert.rejects(ruiGet(`127.0.0.1:${port}`, "prninfo_data.cgi", { tries: 1, timeoutMs: 300 }), /timed out after 300 ms/);
+  assert.ok(Date.now() - started < 3000);
+  server.closeAllConnections();
+  server.close();
 });

@@ -5,7 +5,7 @@ import { z } from "zod";
 import * as bjnp from "./bjnp.js";
 import { ruiGet, ruiPost, children, tag, result } from "./rui.js";
 import { identifyPrinter } from "./ipp.js";
-import { decodeStatus, parseFields, RUI_LEVELS, RUI_WARN } from "./decode.js";
+import { decodeRuiInk, decodeStatus, parseFields, type InkWarning } from "./decode.js";
 import { ERROR_MESSAGES } from "./errors.js";
 
 // ---------------------------------------------------------------------------
@@ -112,23 +112,28 @@ server.registerTool(
   "printer_ink_levels",
   {
     title: "Ink levels",
-    description: "Per-tank ink remaining (%) with cartridge part numbers, plus the printer's own low/out warning flags.",
+    description:
+      "Per-tank ink remaining (%) with cartridge part numbers, plus the printer's own low/out flag for each tank " +
+      "(ink[].printerWarning, and webUiWarnings matched to tanks by colour; slot null when a flag cannot be tied to one tank).",
     inputSchema: hostArg,
     annotations: { readOnlyHint: true },
   },
   async ({ host }) => {
     const h = await resolveHost(host);
     const s = await status(h);
-    let ruiWarnings: Array<{ slotIndex: number; level: number | null; warning: string }> = [];
+    let webUiWarnings: InkWarning[] = [];
+    let webUiError: string | null = null;
     try {
-      const xml = await ruiGet(h, "prninfo_data.cgi");
-      ruiWarnings = [...xml.matchAll(/<INKREST(\d)>(\d+),(\d+),(\d+)<\/INKREST\d>/g)].map((m) => ({
-        slotIndex: Number(m[1]),
-        level: RUI_LEVELS[Number(m[3])] ?? null,
-        warning: RUI_WARN[Number(m[4])] ?? "unknown",
-      }));
-    } catch { /* RUI optional */ }
-    return json({ host: h, ink: s.ink, webUiWarnings: ruiWarnings, note: s.notes });
+      // Bounded (2 tries of 8 s, body included) so the whole call stays well under a minute.
+      webUiWarnings = decodeRuiInk(await ruiGet(h, "prninfo_data.cgi", { tries: 2, timeoutMs: 8000 }), s.ink);
+    } catch (e) {
+      webUiError = e instanceof Error ? e.message : String(e);
+    }
+    const ink = s.ink.map((t) => ({
+      ...t,
+      printerWarning: webUiError ? null : (webUiWarnings.find((w) => w.slot === t.slot)?.warning ?? null),
+    }));
+    return json({ host: h, ink, webUiWarnings, webUiError, note: s.notes });
   },
 );
 
