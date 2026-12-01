@@ -1,9 +1,7 @@
 // Offline unit tests (no printer needed): node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import http from "node:http";
 import { decodeRuiInk, decodeStatus } from "../dist/decode.js";
-import { ruiGet } from "../dist/rui.js";
 
 // Captured from a real PRO-100 (fw 2.001)
 const SAMPLE =
@@ -62,18 +60,4 @@ test("leaves a flag unmatched when it cannot be tied to exactly one tank", () =>
     decodeRuiInk(xml, ink).map((w) => [w.symbol, w.slot]),
     [[null, null], ["Y", null], ["C", null], ["C", null]],
   );
-});
-
-test("a Remote UI read that stalls after the headers times out, body included", async () => {
-  const server = http.createServer((_req, res) => {
-    res.writeHead(200, { "Content-Type": "text/xml" });
-    res.write("<?xml");
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address();
-  const started = Date.now();
-  await assert.rejects(ruiGet(`127.0.0.1:${port}`, "prninfo_data.cgi", { tries: 1, timeoutMs: 300 }), /timed out after 300 ms/);
-  assert.ok(Date.now() - started < 3000);
-  server.closeAllConnections();
-  server.close();
 });

@@ -23,6 +23,7 @@ of a higher level are not even *registered* at a lower level, so the model can't
 | 🔴 **danger** | `--access danger` | Ink-hungry and experimental: head cleaning, **deep cleaning**, auto head alignment, platen cleaning, raw BJL commands. Each call also requires `confirm: true`. |
 
 Every action tool supports `dryRun: true` to show what it would send without doing anything.
+Reads of the printer's web interface are retried; writes (settings, cancel, maintenance jobs) are sent once, and a reply that stalls after the printer answered is reported as an unknown outcome rather than sent again.
 Job-starting tools refuse to run unless the printer reports idle with no errors.
 
 ## Tools

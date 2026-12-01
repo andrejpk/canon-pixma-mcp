@@ -5,7 +5,8 @@ import { z } from "zod";
 import * as bjnp from "./bjnp.js";
 import { ruiGet, ruiPost, children, tag, result } from "./rui.js";
 import { identifyPrinter } from "./ipp.js";
-import { decodeRuiInk, decodeStatus, parseFields, type InkWarning } from "./decode.js";
+import { decodeStatus, parseFields } from "./decode.js";
+import { readInkWarnings } from "./ink.js";
 import { ERROR_MESSAGES } from "./errors.js";
 
 // ---------------------------------------------------------------------------
@@ -121,14 +122,8 @@ server.registerTool(
   async ({ host }) => {
     const h = await resolveHost(host);
     const s = await status(h);
-    let webUiWarnings: InkWarning[] = [];
-    let webUiError: string | null = null;
-    try {
-      // Bounded (2 tries of 8 s, body included) so the whole call stays well under a minute.
-      webUiWarnings = decodeRuiInk(await ruiGet(h, "prninfo_data.cgi", { tries: 2, timeoutMs: 8000 }), s.ink);
-    } catch (e) {
-      webUiError = e instanceof Error ? e.message : String(e);
-    }
+    // Bounded (2 tries of 8 s, body included) so the whole call stays well under a minute.
+    const { webUiWarnings, webUiError } = await readInkWarnings(h, s.ink);
     const ink = s.ink.map((t) => ({
       ...t,
       printerWarning: webUiError ? null : (webUiWarnings.find((w) => w.slot === t.slot)?.warning ?? null),
