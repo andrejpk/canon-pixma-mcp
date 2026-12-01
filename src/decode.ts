@@ -130,13 +130,14 @@ export const RUI_INK_SYMBOLS = [
 
 // Status (BSCCe) slot names a Remote UI label can stand for, exact name first. The PRO-100's web page
 // calls its CLI-42BK tank "BK" where the status string says "PBK", and "PC"/"PM" where it says "LC"/"LM".
+// The PBK tank takes a flag only from colour code 0 ("BK"): no other code (PGBK, the page's own "PBK"
+// label, ...) is ever matched to it, so another black's flag can never be reported as PBK's.
 const RUI_TO_SLOTS: Record<string, string[]> = {
   BK: ["BK", "PBK"],
-  PBK: ["PBK", "BK"],
-  PGBK: ["PGBK", "PBK"],
   PC: ["PC", "LC"],
   PM: ["PM", "LM"],
 };
+const PBK_COLOR_INDEX = 0;
 
 export interface InkWarning {
   /** INKREST<n>: the position on the web page. */
@@ -162,9 +163,11 @@ export function decodeRuiInk(xml: string, ink: InkTank[]): InkWarning[] {
     level: RUI_LEVELS[Number(m[3])] ?? null,
     warning: RUI_WARN[Number(m[4])] ?? "unknown",
   }));
-  const candidates = (symbol: string | null) => {
+  const candidates = (symbol: string | null, colorIndex: number) => {
     if (symbol === null) return [];
-    const names = RUI_TO_SLOTS[symbol] ?? [symbol];
+    const names = (RUI_TO_SLOTS[symbol] ?? [symbol]).filter(
+      (name) => name !== "PBK" || colorIndex === PBK_COLOR_INDEX,
+    );
     for (const name of names) {
       const found = ink.filter((t) => t.slot === name);
       if (found.length) return found;
@@ -174,11 +177,11 @@ export function decodeRuiInk(xml: string, ink: InkTank[]): InkWarning[] {
   const symbols = raw.map((w) => RUI_INK_SYMBOLS[w.colorIndex] ?? null);
   // A tank two warnings could both claim is matched by neither.
   const claims = new Map<string, number>();
-  symbols.forEach((symbol) => {
-    for (const t of candidates(symbol)) claims.set(t.slot, (claims.get(t.slot) ?? 0) + 1);
+  symbols.forEach((symbol, i) => {
+    for (const t of candidates(symbol, raw[i].colorIndex)) claims.set(t.slot, (claims.get(t.slot) ?? 0) + 1);
   });
   return raw.map((w, i) => {
-    const found = candidates(symbols[i]);
+    const found = candidates(symbols[i], w.colorIndex);
     const tank = found.length === 1 && claims.get(found[0].slot) === 1 ? found[0] : undefined;
     const agrees = !tank || tank.percentRemaining === null || w.level === null || tank.percentRemaining === w.level;
     return { ...w, symbol: symbols[i], slot: tank && agrees ? tank.slot : null };

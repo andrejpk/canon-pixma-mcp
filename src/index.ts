@@ -69,7 +69,8 @@ async function kickJob(host: string, cgi: string) {
   await new Promise((r) => setTimeout(r, 2500));
   const after = await status(host).catch(() => null);
   return {
-    accepted: res !== "RW_NG",
+    // The printer's own web page treats only RW_OK as accepted (JS/impl.js `result_tag`).
+    accepted: res === "RW_OK",
     printerResult: res ?? null,
     lowInkBefore: before.ink.filter((t) => t.low).map((t) => t.color),
     stateAfter: after?.state,

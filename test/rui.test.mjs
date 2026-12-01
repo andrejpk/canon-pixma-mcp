@@ -62,9 +62,17 @@ test("a write is sent once: a stalled reply is an unknown outcome, never repeate
     await assert.rejects(ruiPost(host, "job_cancel.cgi", ""), (e) => e instanceof RuiReplyError && /HTTP 500/.test(e.message));
     assert.equal(requests(), 1);
   });
-  // An empty reply to a write is returned as it is, not sent again.
-  await withServer((_req, res) => res.writeHead(200, { "Content-Type": "text/xml" }).end(""), async (host, requests) => {
-    assert.equal(await ruiPost(host, "ut_data.cgi", "SETINFO=0"), "");
+  // A write is confirmed only by the printer's XML result: an empty body or an HTML page (login, busy)
+  // with HTTP 200 is an unknown outcome, never accepted, never sent again.
+  for (const [type, body] of [["text/xml", ""], ["text/html", "<html><body>Login</body></html>"], ["text/xml", "<?xml version=\"1.0\" ?><response></response>"]]) {
+    await withServer((_req, res) => res.writeHead(200, { "Content-Type": type }).end(body), async (host, requests) => {
+      await assert.rejects(ruiPost(host, "ut_deep_cln.cgi", ""), (e) => e instanceof RuiUnknownOutcomeError && /without its XML result/.test(e.message));
+      assert.equal(requests(), 1);
+    });
+  }
+  const ok = '<?xml version="1.0" ?><response><RESULT>RW_OK</RESULT></response>';
+  await withServer((_req, res) => res.writeHead(200, { "Content-Type": "text/xml" }).end(ok), async (host, requests) => {
+    assert.equal(await ruiPost(host, "ut_nozzle_check.cgi", ""), ok);
     assert.equal(requests(), 1);
   });
 });
@@ -86,5 +94,23 @@ test("ink flags: a failed, non-2xx or flagless read is webUiError, not an empty 
   const empty = (_req, res) => res.writeHead(200, { "Content-Type": "text/xml" }).end("<?xml version=\"1.0\" ?><response></response>");
   await withServer(empty, async (host) => {
     assert.match((await readInkWarnings(host, ink, { tries: 1, timeoutMs: 2000 })).webUiError, /no INKREST/);
+  });
+});
+
+test("a redirect is never followed: a write is an unknown outcome, sent once; a read is an error", { timeout: 10000 }, async () => {
+  let targetHits = 0;
+  const handler = (req, res) => {
+    if (req.url?.startsWith("/target")) {
+      targetHits++;
+      res.writeHead(200, { "Content-Type": "text/xml" }).end('<?xml version="1.0" ?><response><RESULT>RW_OK</RESULT></response>');
+      return;
+    }
+    res.writeHead(307, { Location: "/target" }).end();
+  };
+  await withServer(handler, async (host, requests) => {
+    await assert.rejects(ruiPost(host, "ut_deep_cln.cgi", ""), (e) => e instanceof RuiUnknownOutcomeError && /redirect \(HTTP 307\)/.test(e.message));
+    assert.equal(requests(), 1);
+    await assert.rejects(ruiGet(host, "prninfo_data.cgi", { tries: 1 }), (e) => e instanceof RuiReplyError && /redirect/.test(e.message));
+    assert.equal(targetHits, 0, "the redirect target was never posted to");
   });
 });

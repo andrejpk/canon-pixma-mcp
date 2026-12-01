@@ -24,11 +24,13 @@ async function postOnce(host: string, cgi: string, body: string, timeoutMs: numb
   const t = setTimeout(() => ctrl.abort(new Error(`Remote UI ${cgi} timed out after ${timeoutMs} ms`)), timeoutMs);
   let headers = false;
   try {
+    // Never follow a redirect: following one would send the POST again, to wherever it points.
     const res = await fetch(`http://${host}/rui/${cgi}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
       signal: ctrl.signal,
+      redirect: "manual",
     });
     headers = true;
     const text = await res.text();
@@ -50,6 +52,8 @@ export async function ruiRead(host: string, cgi: string, body: string, options: 
   for (let i = 0; i < tries; i++) {
     try {
       const reply = await postOnce(host, cgi, body, timeoutMs);
+      if (reply.status >= 300 && reply.status < 400)
+        throw new RuiReplyError(`Remote UI ${cgi} answered a redirect (HTTP ${reply.status}), not followed`);
       if (!reply.ok) throw new RuiReplyError(`Remote UI ${cgi} answered HTTP ${reply.status}`);
       if (!reply.text.trim()) throw new RuiReplyError(`Empty reply from ${cgi}`);
       if (!/xml/i.test(reply.contentType) && !looksLikeXml(reply.text))
@@ -63,8 +67,10 @@ export async function ruiRead(host: string, cgi: string, body: string, options: 
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
-/** A write (a setting, a cancel, a maintenance job): sent once, never retried. A failure once the
- * printer has answered (a stalled or cut-off body) is a RuiUnknownOutcomeError: it may have acted. */
+/** A write (a setting, a cancel, a maintenance job): sent once, never retried, never redirected. It
+ * returns only when the printer answers with its XML <RESULT>. A failure once the printer has answered
+ * (a stalled or cut-off body, a redirect, a reply without its XML result) is a RuiUnknownOutcomeError:
+ * it may have acted. */
 export async function ruiPost(host: string, cgi: string, body: string, options: Pick<RuiOptions, "timeoutMs"> = {}): Promise<string> {
   let reply: Awaited<ReturnType<typeof postOnce>>;
   try {
@@ -78,7 +84,19 @@ export async function ruiPost(host: string, cgi: string, body: string, options: 
       );
     throw e;
   }
+  if (reply.status >= 300 && reply.status < 400)
+    throw new RuiUnknownOutcomeError(
+      `Unknown outcome: the printer answered ${cgi} with a redirect (HTTP ${reply.status}), which was not followed. ` +
+        "It may have acted on it; check the printer's state before trying again.",
+    );
   if (!reply.ok) throw new RuiReplyError(`Remote UI ${cgi} answered HTTP ${reply.status}`);
+  // Only the printer's own XML with its <RESULT> confirms the request was taken; anything else (an
+  // HTML login or busy page, an empty body) leaves the outcome unknown.
+  if (!looksLikeXml(reply.text) || !/<RESULT>[^<]*<\/RESULT>/.test(reply.text))
+    throw new RuiUnknownOutcomeError(
+      `Unknown outcome: the printer answered ${cgi} (HTTP ${reply.status}, ${reply.contentType || "no content type"}) ` +
+        "without its XML result. It may or may not have acted on it; check the printer's state before trying again.",
+    );
   return reply.text;
 }
 

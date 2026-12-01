@@ -61,3 +61,15 @@ test("leaves a flag unmatched when it cannot be tied to exactly one tank", () =>
     [[null, null], ["Y", null], ["C", null], ["C", null]],
   );
 });
+
+test("the PBK tank takes a flag only from colour code 0 (BK): never PGBK or the page's own PBK label", () => {
+  const ink = decodeStatus(LIVE).ink; // PBK (CLI-42BK) at 80%
+  // PGBK (codes 1 and 9) out, and code 14 ("PBK") low, while the BK flag (code 0) says ok.
+  const xml = "<INKREST0>1,2,2</INKREST0><INKREST1>9,2,2</INKREST1><INKREST2>14,2,1</INKREST2><INKREST3>0,2,0</INKREST3>";
+  assert.deepEqual(
+    decodeRuiInk(xml, ink).map((w) => [w.symbol, w.slot, w.warning]),
+    [["PGBK", null, "out"], ["PGBK", null, "out"], ["PBK", null, "low"], ["BK", "PBK", "ok"]],
+  );
+  // Without a BK flag, PBK gets none at all: a PGBK out flag never becomes PBK's.
+  assert.deepEqual(decodeRuiInk("<INKREST0>1,2,2</INKREST0>", ink).map((w) => w.slot), [null]);
+});
